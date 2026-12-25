@@ -5,6 +5,11 @@ on:
     branches:
       - main
 
+# `id-token: write` lets the job sign in to AWS without a stored key.
+permissions:
+  contents: read
+  id-token: write
+
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
@@ -23,22 +28,20 @@ jobs:
       - name: Build project
         run: NODE_OPTIONS="--max-old-space-size=8192" npm run build
 
-      - name: Deploy to S3
-        uses: jakejarvis/s3-sync-action@v0.5.1
+      # The role gives this job up to one hour of access, trusts only this
+      # repository's `main` branch, and can only update this site's bucket and
+      # refresh its CloudFront cache.
+      - name: Sign in to AWS
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
-          args: --follow-symlinks --delete
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.ORG_AWS_ACCESS_KEY }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.ORG_SECRET_ACCESS_KEY }}
-          AWS_REGION: ${{ secrets.ORG_REGION }}
-          AWS_S3_BUCKET: "sevahr-landing"
-          SOURCE_DIR: "./dist"
+          role-to-assume: arn:aws:iam::329812566585:role/sevahr-landing-web-deploy-prod
+          aws-region: ap-south-1
+
+      - name: Deploy to S3
+        run: aws s3 sync ./dist s3://sevahr-landing --no-progress --follow-symlinks --delete
 
       - name: Invalidate CloudFront cache
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.ORG_AWS_ACCESS_KEY }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.ORG_SECRET_ACCESS_KEY }}
-          AWS_REGION: ${{ secrets.ORG_REGION }}
           CLOUDFRONT_DISTRIBUTION_ID: "EGFJQIQH1Y3S0"
         run: |
           aws cloudfront create-invalidation --distribution-id $CLOUDFRONT_DISTRIBUTION_ID --paths "/*"
